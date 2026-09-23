@@ -112,9 +112,6 @@ GUI window and `libwayland-dev` is for file-open dialogs:
 sudo apt install pkg-config libasound2-dev libxkbcommon-dev libx11-dev libxcursor-dev libwayland-dev
 ```
 
-The pre-built Linux binary links ALSA dynamically, so the runtime library
-(`libasound2`, present on essentially every desktop Linux) must be installed.
-
 ## Running the emulator
 
 izkaypro requires no installation — just the executable. The default ROM, a boot
