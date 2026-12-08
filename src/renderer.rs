@@ -34,11 +34,12 @@ impl PhosphorColors {
     }
 }
 
-// Green P1 phosphor (Kaypro default)
+// Green phosphor (Kaypro default), tuned to photos of real Kaypro 4-84 CRTs:
+// nearly pure green with a little blue (P31-like), almost no red.
 pub const PHOSPHOR_GREEN: PhosphorColors = PhosphorColors {
-    fg:  0x0033FF33,
-    bg:  0x00002200,
-    dim: 0x001A801A,
+    fg:  0x0020FF40,
+    bg:  0x00021A08,
+    dim: 0x0010A02C,
 };
 
 // Amber P3 phosphor

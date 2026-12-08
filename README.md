@@ -159,7 +159,7 @@ dim, blink, underline), the SY6545 hardware cursor, graphics, and full keyboard
 input (function keys, Ctrl/Shift). Chargen support is in the default build.
 
 Choose a phosphor color with `--phosphor`:
-- `green` (default) — P1 green: fg=#33FF33, bg=#002200, dim=#1A801A
+- `green` (default) — P31-style green matched to real Kaypro CRT photos: fg=#20FF40, bg=#021A08, dim=#10A02C
 - `amber` — P3 amber: fg=#FFB833, bg=#221100, dim=#805C1A
 - `white` — P4 white: fg=#E0E0E0, bg=#181818, dim=#707070
 - `blue` — cool blue: fg=#66BBFF, bg=#001122, dim=#335E80
