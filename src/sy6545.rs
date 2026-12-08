@@ -326,9 +326,14 @@ impl Sy6545 {
         self.vram[offset & 0x7FF] // 2KB wrap for character display
     }
     
-    /// Get attribute byte at offset (for rendering - attribute RAM, 0x800-0xFFF)
+    /// Get the attribute byte for the character at `offset` (attribute RAM, 0x800-0xFFF).
+    ///
+    /// The attribute for the character at cell N lives at attribute address N+1:
+    /// the 81-292a / 81-478c / PRO 884 ROMs compute it as `(N + 0x0801) & 0x7FF | 0x800`
+    /// (see ROM routine at 0x09BF), and software that drives the CRTC directly
+    /// (e.g. the Ultima III Kaypro port) does the same.
     pub fn get_attr(&self, offset: usize) -> u8 {
-        self.vram[(offset & 0x7FF) + 0x800] // Attribute plane
+        self.vram[((offset + 1) & 0x7FF) + 0x800] // Attribute plane, +1 cell
     }
     
     /// Get number of displayed rows from R6

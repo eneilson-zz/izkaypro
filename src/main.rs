@@ -135,6 +135,14 @@ struct Cli {
     #[arg(long)]
     no_border: bool,
 
+    /// Save a chargen-rendered PNG of the screen to FILE after --screenshot-after seconds, then exit
+    #[arg(long, value_name = "FILE")]
+    screenshot: Option<String>,
+
+    /// Seconds to run before taking the --screenshot (default: 10)
+    #[arg(long, value_name = "SECS", default_value_t = 10.0)]
+    screenshot_after: f64,
+
     /// Launch chargen rendering window (requires 'gui' feature)
     #[arg(long)]
     chargen: bool,
@@ -458,6 +466,15 @@ fn main() {
     let mut nmi_pending = false;
     let mut nmi_deadline: u64 = 0;
     let mut done = false;
+    #[cfg(feature = "gui")]
+    let shot_start = Instant::now();
+    #[cfg(feature = "gui")]
+    let mut shot_renderer = cli.screenshot.as_ref().map(|_| {
+        renderer::Renderer::new(
+            &resolve_path(config.get_chargen_path()),
+            renderer::PhosphorColors::from_name(&cli.phosphor).unwrap_or(renderer::PHOSPHOR_GREEN),
+        )
+    });
     // Runtime BIOS base discovery for universal ROM tracing
     let mut bios_base: Option<u16> = None;
     let mut last_rom_rank = true; // Start in ROM mode
@@ -465,6 +482,19 @@ fn main() {
 
         cpu.execute_instruction(&mut machine);
         counter += 1;
+        #[cfg(feature = "gui")]
+        if counter % 100_000 == 0 {
+            if let (Some(path), Some(r)) = (cli.screenshot.as_ref(), shot_renderer.as_mut()) {
+                if shot_start.elapsed().as_secs_f64() >= cli.screenshot_after {
+                    let res = r.save_png(&machine, path);
+                    match res {
+                        Ok(()) => println!("Screenshot saved to {}", path),
+                        Err(e) => eprintln!("Screenshot failed: {}", e),
+                    }
+                    break;
+                }
+            }
+        }
         cycle_count += CYCLES_PER_INSTRUCTION;
 
         // KayPLUS software clock fixup: intercept the BIOS tick routine
