@@ -777,6 +777,22 @@ fn main() {
     }
 }
 
+/// Records raw key press events from the OS (not minifb's synthesized
+/// auto-repeats), so Cmd+V can be detected reliably on macOS where the key-up
+/// for a Cmd+key is never delivered.
+#[cfg(feature = "gui")]
+struct RawKeyEvents(std::sync::Arc<std::sync::Mutex<Vec<(minifb::Key, bool)>>>);
+
+#[cfg(feature = "gui")]
+impl minifb::InputCallback for RawKeyEvents {
+    fn add_char(&mut self, _uni_char: u32) {}
+    fn set_key_state(&mut self, key: minifb::Key, state: bool) {
+        if let Ok(mut v) = self.0.lock() {
+            v.push((key, state));
+        }
+    }
+}
+
 #[cfg(feature = "gui")]
 fn run_gui(
     config: &Config,
@@ -788,7 +804,7 @@ fn run_gui(
     floppy_drive_labels: (char, char),
     phosphor: renderer::PhosphorColors,
 ) {
-    use minifb::{Key, KeyRepeat, Window, WindowOptions, Scale, ScaleMode};
+    use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Window, WindowOptions, Scale, ScaleMode};
 
     let mut renderer = renderer::Renderer::new(&resolve_path(config.get_chargen_path()), phosphor);
 
@@ -841,6 +857,8 @@ fn run_gui(
     }
 
     window.set_target_fps(60);
+    let raw_keys = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    window.set_input_callback(Box::new(RawKeyEvents(raw_keys.clone())));
 
     // Clock speed control
     let clock_mhz: Option<f64> = speed.and_then(|mhz| {
@@ -872,6 +890,15 @@ fn run_gui(
 
     let mut prev_f5_down = false;
     let mut prev_f6_down = false;
+
+    // Clipboard support: paced paste queue and mouse text selection.
+    let mut clipboard = arboard::Clipboard::new().ok();
+    let mut paste_queue: std::collections::VecDeque<u8> = std::collections::VecDeque::new();
+    let mut sel_anchor: Option<(usize, usize)> = None; // (row, col) where drag began
+    let mut sel_end: (usize, usize) = (0, 0);
+    let mut sel_dragging = false;
+    let mut sel_visible = false;
+    let mut cmd_stuck: Vec<Key> = Vec::new();
 
     while window.is_open() {
         // Compute instructions per frame based on clock speed.
@@ -976,6 +1003,46 @@ fn run_gui(
         renderer.tick_frame();
         renderer.render(&machine);
 
+        // Mouse text selection (drag with left button); copies on release.
+        {
+            let (ww, wh) = window.get_size();
+            let (dw, dh) = renderer.display_size();
+            let pos = window.get_unscaled_mouse_pos(MouseMode::Clamp).map(|(x, y)| {
+                renderer.cell_at(
+                    x / ww.max(1) as f32 * dw as f32,
+                    y / wh.max(1) as f32 * dh as f32,
+                )
+            });
+            let down = window.get_mouse_down(MouseButton::Left);
+            if let Some(cell) = pos {
+                if down && !sel_dragging {
+                    sel_dragging = true;
+                    sel_anchor = Some(cell);
+                    sel_end = cell;
+                    sel_visible = false;
+                } else if down && sel_dragging {
+                    sel_end = cell;
+                    sel_visible = sel_anchor != Some(cell);
+                }
+            }
+            if !down && sel_dragging {
+                sel_dragging = false;
+                if let (true, Some(a)) = (sel_visible, sel_anchor) {
+                    let text = renderer.selection_text(&machine, a, sel_end);
+                    if let Some(cb) = clipboard.as_mut() {
+                        if let Err(e) = cb.set_text(text) {
+                            eprintln!("Clipboard copy failed: {}", e);
+                        }
+                    }
+                }
+            }
+            if sel_visible {
+                if let Some(a) = sel_anchor {
+                    renderer.highlight_selection(a, sel_end);
+                }
+            }
+        }
+
         // Overlay: help and/or status
         if show_help {
             let (la, lb) = floppy_drive_labels;
@@ -987,6 +1054,8 @@ fn run_gui(
                 format!("F8: CPU Trace  F9: Set Speed"),
                 "".into(),
                 "Delete=DEL  Insert=LINEFEED".into(),
+                "Copy: drag mouse over text".into(),
+                "Paste: F3, Cmd+V, Ctrl+Shift+V".into(),
                 "ESC: Close window".into(),
             ];
             let refs: Vec<&str> = help_lines.iter().map(|s| s.as_str()).collect();
@@ -1003,7 +1072,7 @@ fn run_gui(
                 format!("{}: {}", lb, machine.floppy_controller.media_b().info()),
                 format!("CPU speed: {}", speed_str),
             ];
-            let start = if show_help { 14 } else { 2 };
+            let start = if show_help { 16 } else { 2 };
             let refs: Vec<&str> = status_lines.iter().map(|s| s.as_str()).collect();
             renderer.render_overlay(&refs, start);
         }
@@ -1015,7 +1084,7 @@ fn run_gui(
             let prompt = format!("CPU speed MHz (1-100, -1=unlimited) [{}]", current);
             let input_line = format!("> {}_", buf);
             let lines = [prompt.as_str(), input_line.as_str(), "", "Enter=confirm  ESC=cancel"];
-            let start = if show_help || show_status { 19 } else { 9 };
+            let start = if show_help || show_status { 21 } else { 9 };
             renderer.render_overlay(&lines, start);
         }
 
@@ -1084,7 +1153,33 @@ fn run_gui(
         } else {
             // Normal mode: keys go to the emulator
             // Character keys (with auto-repeat)
+            let mut do_paste = window.is_key_pressed(Key::F3, KeyRepeat::No);
+            let cmd = window.is_key_down(Key::LeftSuper) || window.is_key_down(Key::RightSuper);
+            // macOS never delivers key-up for keys pressed while Cmd is held, so
+            // minifb thinks they stay down and auto-repeats them forever. Track
+            // such keys and swallow them until the system reports them released.
+            // Cmd+V is detected from raw key-down events, which fire once per
+            // real keystroke even when V is already (wrongly) considered down.
+            let raw: Vec<(Key, bool)> = raw_keys.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default();
+            if cmd && raw.iter().any(|(k, down)| *k == Key::V && *down) {
+                do_paste = true;
+            }
+            cmd_stuck.retain(|k| window.is_key_down(*k));
             for key in window.get_keys_pressed(KeyRepeat::Yes) {
+                if cmd {
+                    if !cmd_stuck.contains(&key) {
+                        cmd_stuck.push(key);
+                    }
+                    continue;
+                }
+                if cmd_stuck.contains(&key) {
+                    continue;
+                }
+                // Other paste keys: Ctrl+Shift+V or Shift+Insert (plain Ctrl+V stays a Kaypro control code).
+                if (key == Key::V && ctrl && shift) || (key == Key::Insert && shift) {
+                    do_paste = true;
+                    continue;
+                }
                 let byte: Option<u8> = if let Some(base) = minifb_key_letter(key) {
                     if ctrl {
                         Some(base + 1) // Ctrl+A=0x01 .. Ctrl+Z=0x1A
@@ -1134,6 +1229,24 @@ fn run_gui(
                 }
             }
 
+            if do_paste && paste_queue.is_empty() {
+                if let Some(cb) = clipboard.as_mut() {
+                    if let Ok(text) = cb.get_text() {
+                        let mut prev_cr = false;
+                        for ch in text.chars() {
+                            match ch {
+                                '\r' => { paste_queue.push_back(0x0D); prev_cr = true; continue; }
+                                '\n' => { if !prev_cr { paste_queue.push_back(0x0D); } }
+                                '\t' => paste_queue.push_back(0x09),
+                                c if (' '..='~').contains(&c) => paste_queue.push_back(c as u8),
+                                _ => {}
+                            }
+                            prev_cr = false;
+                        }
+                    }
+                }
+            }
+
             // Command keys (no auto-repeat)
             for key in window.get_keys_pressed(KeyRepeat::No) {
                 match key {
@@ -1162,6 +1275,14 @@ fn run_gui(
             } else if prev_f6_down {
                 prev_f6_down = false;
                 machine.keyboard.gui_command_queue.push(Command::SelectDiskB);
+            }
+        }
+
+        // Feed pasted text a few characters at a time so the Kaypro's small
+        // keyboard buffer is never overrun.
+        while !paste_queue.is_empty() && machine.keyboard.pending_keys() < 3 {
+            if let Some(b) = paste_queue.pop_front() {
+                machine.keyboard.gui_key_queue.push(b);
             }
         }
 

@@ -416,4 +416,65 @@ impl Renderer {
         chunk(&mut png, b"IEND", &[]);
         fs::write(path, png).map_err(|e| e.to_string())
     }
+
+    /// Number of character rows shown.
+    pub fn text_rows(&self) -> usize {
+        self.height / self.scanlines_per_char
+    }
+
+    /// Map a position in display-buffer pixels to a (row, col) character cell.
+    pub fn cell_at(&self, x: f32, y: f32) -> (usize, usize) {
+        let (dw, dh) = self.display_size();
+        let col = ((x.max(0.0) / dw as f32 * 80.0) as usize).min(79);
+        let row = ((y.max(0.0) / dh as f32 * self.text_rows() as f32) as usize)
+            .min(self.text_rows() - 1);
+        (row, col)
+    }
+
+    /// Text of the stream selection from `a` to `b` ((row, col), either order),
+    /// inclusive. Block-graphics and control codes become spaces; trailing
+    /// spaces are trimmed on each line.
+    pub fn selection_text(&self, machine: &KayproMachine, a: (usize, usize), b: (usize, usize)) -> String {
+        let (start, end) = if a <= b { (a, b) } else { (b, a) };
+        let mut out = String::new();
+        for row in start.0..=end.0 {
+            let c0 = if row == start.0 { start.1 } else { 0 };
+            let c1 = if row == end.0 { end.1 } else { 79 };
+            let mut line = String::new();
+            for col in c0..=c1 {
+                let code = if machine.video_mode == VideoMode::Sy6545Crtc {
+                    let addr = (machine.crtc.start_addr() + row * 80 + col) & 0x7FF;
+                    machine.crtc.get_vram(addr)
+                } else {
+                    machine.vram[row * 128 + col] & 0x7F
+                };
+                line.push(if (0x20..0x7F).contains(&code) { code as char } else { ' ' });
+            }
+            out.push_str(line.trim_end());
+            if row != end.0 {
+                out.push('\n');
+            }
+        }
+        out
+    }
+
+    /// Highlight the stream selection from `a` to `b` by swapping fg/bg in the
+    /// framebuffer (call after `render()`).
+    pub fn highlight_selection(&mut self, a: (usize, usize), b: (usize, usize)) {
+        let (start, end) = if a <= b { (a, b) } else { (b, a) };
+        for row in start.0..=end.0 {
+            let c0 = if row == start.0 { start.1 } else { 0 };
+            let c1 = if row == end.0 { end.1 } else { 79 };
+            for y in row * self.scanlines_per_char..(row + 1) * self.scanlines_per_char {
+                for x in c0 * 8..(c1 + 1) * 8 {
+                    let px = &mut self.framebuffer[y * self.width + x];
+                    if *px == self.fg_color {
+                        *px = self.bg_color;
+                    } else if *px == self.bg_color {
+                        *px = self.fg_color;
+                    }
+                }
+            }
+        }
+    }
 }

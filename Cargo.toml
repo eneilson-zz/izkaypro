@@ -14,10 +14,11 @@ toml = "0.8"
 minifb = { version = "0.28", optional = true, default-features = false, features = ["x11"] }
 rfd = { version = "0.15", optional = true }
 cpal = { version = "0.15", optional = true }
+arboard = { version = "3", optional = true, default-features = false }
 
 [features]
 default = ["gui", "audio"]
-gui = ["minifb", "rfd"]
+gui = ["minifb", "rfd", "arboard"]
 audio = ["cpal"]
 
 [target.'cfg(unix)'.dependencies]

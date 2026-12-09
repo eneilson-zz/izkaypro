@@ -17,7 +17,8 @@ work with support for many more Kaypro models and hardware components.
 - For the best results in terminal mode, size your terminal to 86 × 28 (or pass
   `--no-border` and use 80 × 26).
 - For the most authentic experience, add `--chargen` to render a Kaypro-native
-  display, including graphics. (Copy/paste is unavailable in this mode.)
+  display, including graphics. Copy text by dragging the mouse over it; paste with
+  F3, Cmd+V (macOS), Ctrl+Shift+V or Shift+Insert.
 
 ## Features
 

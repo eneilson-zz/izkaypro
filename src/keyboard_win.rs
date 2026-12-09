@@ -54,6 +54,11 @@ impl Keyboard {
         }
     }
 
+    /// Number of keystrokes queued but not yet read by the emulated machine.
+    pub fn pending_keys(&self) -> usize {
+        self.key_buffer.len() + self.gui_key_queue.len()
+    }
+
     pub fn is_key_pressed(&mut self) -> bool {
         self.consume_input();
         if self.key_buffer.is_empty() {
